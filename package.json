@@ -1,0 +1,16 @@
+{
+  "name": "merchant-hub",
+  "productName": "Merchant Hub",
+  "version": "1.0.0",
+  "description": "POS (billing.gripstyle.in) and Paytm dashboard in one locked-down window that talk to each other.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "pack-win": "electron-packager . MerchantHub --platform=win32 --arch=x64 --out=dist --overwrite --icon=assets/icon.ico --ignore=\"^/dist\" --ignore=\"^/build-windows.bat\""
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.1"
+  }
+}

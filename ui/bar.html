@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 44px; overflow: hidden; background: #0a2e73; color: #fff;
+    font: 13px system-ui, 'Segoe UI', sans-serif; user-select: none; }
+  #wrap { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; }
+  .brand { font-weight: 700; letter-spacing: .3px; }
+  .pill { padding: 4px 10px; border-radius: 12px; font-size: 12px; background: #ffffff22; }
+  .pill.ok { background: #2b8a3e; }
+  .pill.bad { background: #e03131; font-weight: 700; }
+  .muted { opacity: .75; font-size: 12px; }
+  .spacer { flex: 1; }
+  button { border: 0; border-radius: 6px; padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  #login { background: #e03131; color: #fff; }
+  #back { background: #f08c00; color: #fff; }
+  #settings { background: #ffffff26; color: #fff; }
+  button:hover { filter: brightness(1.1); }
+  [hidden] { display: none !important; }
+</style>
+<div id="wrap">
+  <span class="brand">Merchant Hub</span>
+  <span id="pill" class="pill">Starting…</span>
+  <span id="verify" class="muted"></span>
+  <span class="spacer"></span>
+  <button id="login" hidden>Log in to Paytm</button>
+  <button id="back" hidden>← Back to POS</button>
+  <button id="settings">⚙ Settings</button>
+</div>
+<script src="bar.js"></script>
