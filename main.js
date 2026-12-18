@@ -7,6 +7,11 @@ const DEV = process.argv.includes('--dev');
 // Present a normal Chrome identity (no "Electron/x" or app-name token) to the sites.
 try { app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|merchant-hub)\/\S+/gi, ''); } catch { /* keep default */ }
 
+// Keep the covered Paytm page fully alive (no occlusion / background slowdown).
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+
 // ── The only two sites this app runs ──
 const PAYTM_URL = 'https://dashboard.paytm.com/next/transactions';
 const POS_URL = 'https://billing.gripstyle.in/';
@@ -318,6 +323,29 @@ ipcMain.handle('paytm:getRecord', (e, key) => (fromPaytm(e) ? store.get('records
 ipcMain.on('paytm:rows', (e, msg) => {
   if (!fromPaytm(e) || !msg || !Array.isArray(msg.rows)) return;
   handleRows(msg.rows.map(String), !!msg.empty);
+});
+// ── Fast refresh while a QR is waiting ──
+// The POS turns it on when a UPI QR opens and off when it closes. It also switches
+// itself off after 12 minutes, in case the POS never says stop.
+let paytmBusy = false, fastUntil = 0, fastTimer = null;
+const FAST_EVERY_MS = 12 * 1000;
+function fastTick() {
+  if (Date.now() > fastUntil) { clearInterval(fastTimer); fastTimer = null; return; }
+  if (needsLogin || paytmBusy || !paytm || paytm.webContents.isDestroyed() || paytm.webContents.isLoading()) return;
+  paytm.webContents.reload();
+}
+ipcMain.on('paytm:busy', (e, v) => { if (fromPaytm(e)) paytmBusy = !!v; });
+ipcMain.on('bridge:fast', (e, on) => {
+  if (!pos || e.sender !== pos.webContents) return;
+  if (!on) { fastUntil = 0; return; }
+  fastUntil = Date.now() + 12 * 60 * 1000;
+  if (!fastTimer) { fastTimer = setInterval(fastTick, FAST_EVERY_MS); fastTick(); }
+});
+
+ipcMain.on('paytm:diag', (e, text) => {
+  if (!fromPaytm(e) || typeof text !== 'string') return;
+  store.set({ log: [{ text, at: Date.now() }, ...store.get('log')].slice(0, 100) });
+  pushState();
 });
 ipcMain.on('paytm:record', (e, msg) => {
   if (!fromPaytm(e) || !msg || typeof msg.key !== 'string' || typeof msg.record !== 'object') return;

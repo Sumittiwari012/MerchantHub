@@ -18,5 +18,7 @@ contextBridge.exposeInMainWorld('paytmBridge', {
     listeners.add(cb);
     return () => listeners.delete(cb);
   },
+  // The POS calls setFast(true) while a UPI QR is waiting, and setFast(false) when it ends.
+  setFast: (on) => ipcRenderer.send('bridge:fast', !!on),
   recent: () => ipcRenderer.invoke('bridge:recent')
 });
