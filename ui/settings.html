@@ -65,6 +65,15 @@
   </section>
 
   <section>
+    <h3 style="margin-top:0">Automatic Paytm login</h3>
+    <p class="msg">When the Paytm session expires or is locked for inactivity, the app signs back in by itself with these, so nobody needs to open Paytm. Never used when Paytm itself asks for an OTP - that still needs a person. Stored encrypted on this PC only.</p>
+    <div class="row"><input id="paytmId" type="text" placeholder="Mobile number or email"></div>
+    <div class="row"><input id="paytmPw" type="password" placeholder="Paytm password (leave blank to keep the saved one)"></div>
+    <div class="row"><button id="saveAutoLogin">Save</button><button id="clearAutoLogin" class="red">Clear saved login</button></div>
+    <p id="autoLoginMsg" class="msg"></p>
+  </section>
+
+  <section>
     <h3 style="margin-top:0">Recent payments</h3>
     <div class="scroll">
       <table><thead><tr><th>Time</th><th>Name</th><th class="amt">Amount</th><th>Invoice</th><th>Status</th></tr></thead>

@@ -18,6 +18,13 @@ function render(s) {
     $('enabled').checked = s.enabled;
     $('minutes').value = s.minutes;
     $('phone').value = s.phone || '';
+    hub.call('getAutoLogin').then(a => {
+      if (!a) return;
+      $('paytmId').value = a.paytmId || '';
+      $('paytmPw').placeholder = a.hasPassword
+        ? 'Paytm password (saved - leave blank to keep it)'
+        : 'Paytm password';
+    });
   }
   $('paytmStatus').textContent = s.needsLogin
     ? 'Paytm is logged out. Use "Log in to Paytm" in the top bar.'
@@ -68,6 +75,16 @@ $('savePin').onclick = async () => {
   say('pinMsg', ok ? 'PIN saved.' : 'Could not save.', ok);
 };
 $('clearLog').onclick = () => hub.call('clearLog');
+$('saveAutoLogin').onclick = async () => {
+  const ok = await hub.call('setAutoLogin', { paytmId: $('paytmId').value, password: $('paytmPw').value });
+  $('paytmPw').value = '';
+  say('autoLoginMsg', ok ? 'Saved.' : 'Could not save (encryption unavailable on this PC).', ok);
+};
+$('clearAutoLogin').onclick = async () => {
+  await hub.call('clearAutoLogin');
+  $('paytmId').value = ''; $('paytmPw').value = ''; $('paytmPw').placeholder = 'Paytm password';
+  say('autoLoginMsg', 'Cleared.', true);
+};
 
 hub.onState(render);
 hub.state().then(s => s && render(s));

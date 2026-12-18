@@ -17,6 +17,7 @@ function render(s) {
 
 $('login').onclick = () => hub.call('loginPaytm');
 $('back').onclick = () => hub.call('backToPos');
+$('refresh').onclick = () => hub.call('refreshCurrent');
 $('settings').onclick = () => hub.call('openSettings');
 hub.onState(render);
 hub.state().then(s => s && render(s));

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, Notification, session, Menu, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, Notification, session, Menu, dialog, safeStorage } = require('electron');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
@@ -29,12 +29,28 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 let win, bar, pos, paytm, settingsWin, quitting = false;
 let unlocked = false, needsLogin = false, paytmShown = false;
 let rowCount = null, lastScan = null, lastBounce = 0, lastLoginAlert = 0, refreshTimer;
+let lastAutoLoginTry = 0, autoLoginTries = 0, autoLoginBusy = false;
 
 const hash = s => crypto.createHash('sha256').update('merchant-hub:' + s).digest('hex');
 const hostOk = (url, hosts) => {
   try { const h = new URL(url).hostname; return hosts.some(s => h === s || h.endsWith('.' + s)); }
   catch { return false; }
 };
+
+// ── Saved Paytm password: encrypted with the Windows user's own key, so the
+// file on disk is useless on another PC or to anyone without this Windows login. ──
+function savePaytmPassword(pw) {
+  if (!pw) { store.set({ paytmPw: '' }); return; }
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  store.set({ paytmPw: safeStorage.encryptString(pw).toString('base64') });
+  return true;
+}
+function readPaytmPassword() {
+  const enc = store.get('paytmPw');
+  if (!enc || !safeStorage.isEncryptionAvailable()) return '';
+  try { return safeStorage.decryptString(Buffer.from(enc, 'base64')); }
+  catch { return ''; }
+}
 
 // ══════════════════════════ window + views ══════════════════════════
 function mkView(partition, preload) {
@@ -162,6 +178,7 @@ function checkLogin() {
       }
       pushState();
     }
+    tryAutoLogin();
     return;
   }
   if (needsLogin) {
@@ -177,12 +194,85 @@ function checkLogin() {
   }
 }
 
+// ── Auto-login: the "Dashboard Locked" inactivity screen and the plain
+// mobile/password login form only (never when Paytm itself asks for an OTP). ──
+const AUTO_LOGIN_COOLDOWN_MS = 25 * 60 * 1000; // at most ~2-3 tries per hour
+async function tryAutoLogin() {
+  if (autoLoginBusy || !paytm || paytm.webContents.isDestroyed()) return;
+  const id = store.get('paytmId');
+  const pw = readPaytmPassword();
+  if (!id || !pw) return; // nothing saved: leave it to the person, as before
+  if (Date.now() - lastAutoLoginTry < AUTO_LOGIN_COOLDOWN_MS) return;
+  lastAutoLoginTry = Date.now();
+  autoLoginBusy = true;
+  try {
+    const wc = paytm.webContents;
+    const url = wc.getURL();
+
+    // "Dashboard Locked" - inactivity screen on the transactions page itself.
+    if (/dashboard\.paytm\.com\//.test(url)) {
+      const locked = await wc.executeJavaScript(
+        `/dashboard locked/i.test(document.body.innerText)`
+      ).catch(() => false);
+      if (locked) {
+        await wc.executeJavaScript(`
+          (() => {
+            const btn = [...document.querySelectorAll('button, a')]
+              .find(b => /login again/i.test(b.textContent));
+            btn?.click();
+          })();
+        `).catch(() => {});
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    }
+
+    const onLogin = /dashboard\.paytm\.com\/login/.test(wc.getURL());
+    if (!onLogin) return;
+
+    const filled = await wc.executeJavaScript(`
+      (() => {
+        const fields = [...document.querySelectorAll('input')];
+        const idField = fields.find(i => /mobile number or email/i.test(i.placeholder || ''));
+        const pwField = fields.find(i => i.type === 'password' || /paytm password/i.test(i.placeholder || ''));
+        if (!idField || !pwField) return false;
+        const setVal = (el, v) => {
+          const proto = Object.getPrototypeOf(el);
+          const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+          setter.call(el, v);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        setVal(idField, ${JSON.stringify(id)});
+        setVal(pwField, ${JSON.stringify(pw)});
+        return true;
+      })();
+    `).catch(() => false);
+    if (!filled) return;
+
+    await new Promise(r => setTimeout(r, 300));
+    await wc.executeJavaScript(`
+      (() => {
+        const btn = [...document.querySelectorAll('button')]
+          .find(b => /sign in securely/i.test(b.textContent));
+        btn?.click();
+      })();
+    `).catch(() => {});
+
+    // Give Paytm a few seconds: either it lands back on the dashboard (done,
+    // checkLogin() picks that up), or it shows an OTP step, which this never
+    // touches - the person is alerted as usual and can log in by hand.
+    autoLoginTries += 1;
+  } finally {
+    setTimeout(() => { autoLoginBusy = false; }, 4000);
+  }
+}
+
 function scheduleRefresh() {
   clearInterval(refreshTimer);
   const { enabled, minutes } = store.all();
   if (!enabled) return;
   refreshTimer = setInterval(() => {
-    if (!needsLogin && !paytm.webContents.isDestroyed()) paytm.webContents.reload();
+    if (!needsLogin && !autoLoginBusy && !paytm.webContents.isDestroyed()) paytm.webContents.reload();
   }, Math.max(1, Number(minutes) || 5) * 60000);
 }
 
@@ -402,8 +492,31 @@ ui('getState', () => getState());
 ui('openSettings', () => { openSettings(); });
 ui('loginPaytm', () => { showPaytm(true); });
 ui('backToPos', () => { showPaytm(false); });
+ui('refreshCurrent', () => {
+  // Reloads whichever page is currently showing: Paytm while logging in or
+  // being viewed, the POS otherwise.
+  const v = paytmShown ? paytm : pos;
+  if (v && !v.webContents.isDestroyed()) v.webContents.reload();
+});
 ui('showPaytm', e => { if (fromSettings(e) && authorized()) { showPaytm(true); settingsWin.close(); } });
 ui('reloadPaytm', e => { if (fromSettings(e) && authorized()) paytm.webContents.loadURL(PAYTM_URL); });
+ui('getAutoLogin', e => {
+  if (!fromSettings(e) || !authorized()) return null;
+  return { paytmId: store.get('paytmId') || '', hasPassword: !!store.get('paytmPw') };
+});
+ui('setAutoLogin', (e, c) => {
+  if (!fromSettings(e) || !authorized() || !c) return false;
+  if (typeof c.paytmId === 'string') store.set({ paytmId: c.paytmId.trim() });
+  if (typeof c.password === 'string' && c.password !== '') {
+    if (savePaytmPassword(c.password) === false) return false;
+  }
+  return true;
+});
+ui('clearAutoLogin', e => {
+  if (!fromSettings(e) || !authorized()) return false;
+  store.set({ paytmId: '', paytmPw: '' });
+  return true;
+});
 ui('unlock', (e, pin) => {
   if (!fromSettings(e)) return false;
   const p = store.get('pin');
