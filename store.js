@@ -5,7 +5,7 @@ const { app } = require('electron');
 
 const defaults = {
   enabled: true, minutes: 5, pin: '', cid: null, phone: '',
-  paytmId: '', paytmPw: '',
+  paytmId: '', paytmPw: '', comPort: '',
   records: {}, sent: {}, info: {}, notified: {}, seen: null, log: []
 };
 let file, data = { ...defaults }, timer;

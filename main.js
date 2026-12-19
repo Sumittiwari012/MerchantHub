@@ -91,17 +91,60 @@ function layout() {
   paytm.setBounds({ x: 0, y: BAR_H, width: w, height: Math.max(h - BAR_H, 0) });
 }
 
+// ── COM port picker (same flow as a browser: you choose the port) ──
+let portWin = null, portCb = null, portList = [];
+const portKey = d => [d.vendorId, d.productId, d.serialNumber || '', d.portName || ''].join('|');
+
+function finishPick(id) { const cb = portCb; portCb = null; if (cb) cb(id || ''); }
+
+function showPortPicker(ports, cb) {
+  finishPick('');                       // cancel any earlier request
+  portList = ports; portCb = cb;
+  if (portWin && !portWin.isDestroyed()) { portWin.webContents.send('ports', portList); portWin.focus(); return; }
+  portWin = new BrowserWindow({
+    parent: win, modal: true, width: 460, height: 420, title: 'Select COM port',
+    autoHideMenuBar: true, minimizable: false,
+    webPreferences: { preload: path.join(__dirname, 'preload-port.js'), contextIsolation: true, sandbox: true, devTools: DEV }
+  });
+  portWin.setMenu(null);
+  portWin.loadFile(path.join(__dirname, 'ui', 'picker.html'));
+  portWin.on('closed', () => { portWin = null; finishPick(''); });
+}
+
+ipcMain.handle('port:list', e => (portWin && !portWin.isDestroyed() && e.sender === portWin.webContents ? portList : []));
+ipcMain.on('port:choose', (e, id) => {
+  if (!portWin || portWin.isDestroyed() || e.sender !== portWin.webContents) return;
+  const p = portList.find(x => x.portId === id);
+  if (p) store.set({ comPort: portKey(p) });   // remembered: only this port may reconnect automatically
+  finishPick(id);
+  portWin.close();
+});
+
 function setupSessions() {
   const posSes = session.fromPartition('persist:pos');
   const allowed = ['serial', 'window-management', 'fullscreen', 'notifications', 'clipboard-sanitized-write'];
   posSes.setPermissionRequestHandler((wc, perm, cb) => cb(allowed.includes(perm)));
   posSes.setPermissionCheckHandler((wc, perm) => allowed.includes(perm));
-  posSes.setDevicePermissionHandler(d => d.deviceType === 'serial');
-  // COM-port display (ESP32): pick automatically, no dialog.
+  // Only the port the user picked may be reopened automatically.
+  posSes.setDevicePermissionHandler(d =>
+    d.deviceType === 'serial' && !!d.device && !!store.get('comPort') && portKey(d.device) === store.get('comPort'));
+
   posSes.on('select-serial-port', (event, ports, wc, cb) => {
     event.preventDefault();
-    cb(ports.length ? ports[0].portId : '');
+    showPortPicker(ports, cb);
   });
+  // Keep the open picker up to date when the cable is plugged in or out.
+  posSes.on('serial-port-added', (_e, port) => {
+    if (!portCb || portList.some(p => p.portId === port.portId)) return;
+    portList = [...portList, port];
+    portWin && !portWin.isDestroyed() && portWin.webContents.send('ports', portList);
+  });
+  posSes.on('serial-port-removed', (_e, port) => {
+    if (!portCb) return;
+    portList = portList.filter(p => p.portId !== port.portId);
+    portWin && !portWin.isDestroyed() && portWin.webContents.send('ports', portList);
+  });
+
   session.fromPartition('persist:paytm').setPermissionRequestHandler((wc, perm, cb) => cb(false));
 }
 
