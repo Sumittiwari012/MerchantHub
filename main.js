@@ -93,7 +93,6 @@ function layout() {
 
 // ── COM port picker (same flow as a browser: you choose the port) ──
 let portWin = null, portCb = null, portList = [];
-const portKey = d => [d.vendorId, d.productId, d.serialNumber || '', d.portName || ''].join('|');
 
 function finishPick(id) { const cb = portCb; portCb = null; if (cb) cb(id || ''); }
 
@@ -114,8 +113,6 @@ function showPortPicker(ports, cb) {
 ipcMain.handle('port:list', e => (portWin && !portWin.isDestroyed() && e.sender === portWin.webContents ? portList : []));
 ipcMain.on('port:choose', (e, id) => {
   if (!portWin || portWin.isDestroyed() || e.sender !== portWin.webContents) return;
-  const p = portList.find(x => x.portId === id);
-  if (p) store.set({ comPort: portKey(p) });   // remembered: only this port may reconnect automatically
   finishPick(id);
   portWin.close();
 });
@@ -125,12 +122,12 @@ function setupSessions() {
   const allowed = ['serial', 'window-management', 'fullscreen', 'notifications', 'clipboard-sanitized-write'];
   posSes.setPermissionRequestHandler((wc, perm, cb) => cb(allowed.includes(perm)));
   posSes.setPermissionCheckHandler((wc, perm) => allowed.includes(perm));
-  // Only the port the user picked may be reopened automatically.
-  posSes.setDevicePermissionHandler(d =>
-    d.deviceType === 'serial' && !!d.device && !!store.get('comPort') && portKey(d.device) === store.get('comPort'));
+  // Web Serial devices are allowed; the POS page itself remembers which port to reopen.
+  posSes.setDevicePermissionHandler(d => d.deviceType === 'serial');
 
   posSes.on('select-serial-port', (event, ports, wc, cb) => {
     event.preventDefault();
+    if (DEV) console.log('select-serial-port ->', JSON.stringify(ports));
     showPortPicker(ports, cb);
   });
   // Keep the open picker up to date when the cable is plugged in or out.
@@ -184,6 +181,10 @@ function createWindow() {
   bar.webContents.loadFile(path.join(__dirname, 'ui', 'bar.html'));
   pos.webContents.loadURL(POS_URL);
   paytm.webContents.loadURL(PAYTM_URL);
+  if (DEV) {   // npm run dev: show the POS page's console (COM display errors) in a separate window and the terminal
+    pos.webContents.openDevTools({ mode: 'detach' });
+    pos.webContents.on('console-message', (_e, level, message) => { if (/COM display|serial/i.test(message)) console.log('[POS]', message); });
+  }
 
   win.on('close', e => {
     if (quitting) return;
